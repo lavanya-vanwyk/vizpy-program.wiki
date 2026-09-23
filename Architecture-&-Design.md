@@ -1,68 +1,93 @@
-# Don't Download Raw CSV, Use The Medallion Pattern!
 
-Instead of manually reading local CSVs directly into plotting memory, this program uses an **ELT pipeline** using the **Medallion Architecture (Bronze, Silver, Gold)** accessed through a the World Bank API with multi-year data.
+# Medallion Pattern Pipeline
+
+Moving away from reading unvalidated local CSVs into in-memory dictionaries, this project implements an automated **ELT pipeline** using the **Medallion Architecture (Bronze $\rightarrow$ Silver $\rightarrow$ Gold)** backed by dynamic ingestion from the World Bank API.
 
 ```mermaid
-graph TD
-    %% Define Nodes
-    A[Public API / Source Data] -->|Extract & Load via Python| B[Bronze Layer]
-    B -->|Validation & Cleaning via DuckDB / Polars / Pydantic| C[Silver Layer]
-    C -->|Transformations & Modeling via dbt / SQL| D[Gold Layer]
+flowchart TD
+    API["World Bank API<br/>(SP.POP.TOTL & IT.NET.USER.ZS)"] -->|Extract & Validate via Pydantic| B
 
-    %% Layer Descriptions
-    subgraph Bronze [Bronze Layer]
-        B -.- B_Desc[Raw append-only storage <br> Parquet / Object Store / MinIO]
+    subgraph Bronze ["Bronze Layer (Raw)"]
+        B["Hive-Partitioned Parquet<br/>/data/bronze/internet_usage/year=YYYY/"]
     end
 
-    subgraph Silver [Silver Layer]
-        C -.- C_Desc[Typed, deduplicated, <br> standardized relational tables]
+    B -->|Clean & Deduplicate via dbt-duckdb| C
+
+    subgraph Silver ["Silver Layer (Staging)"]
+        C["stg_country_population<br/>Typed Views & Quality Assertions"]
     end
 
-    subgraph Gold [Gold Layer]
-        D -.- D_Desc[Dimensional model <br> Star Schema: Fact & Dims for BI/Analytics]
+    C -->|Dimensional Modeling & Window Functions| D
+
+    subgraph Gold ["Gold Layer (Marts)"]
+        D["Star Schema: Fact & Dimensions<br/>fct_internet_adoption | dim_geography | dim_time"]
     end
 
-    %% Styling
+    D --> BI["Analytics & BI Ready"]
+
     style B fill:#CD7F32,stroke:#333,stroke-width:2px,color:#fff
-    style C fill:#C0C0C0,stroke:#333,stroke-width:2px,color:#000
+    style C fill:#A8A8A8,stroke:#333,stroke-width:2px,color:#000
     style D fill:#FFD700,stroke:#333,stroke-width:2px,color:#000
-    style B_Desc fill:none,stroke:none,color:#666
-    style C_Desc fill:none,stroke:none,color:#666
-    style D_Desc fill:none,stroke:none,color:#666
+
 ```
 
-## Data Pipeline Breakdown
+---
 
-* **Bronze Layer (Raw):** Stores the raw, unmodified data as an append-only ledger using formats like Parquet inside an Object Store (e.g., MinIO).
-* **Silver Layer (Cleaned):** Validates, deduplicates, and standardizes fields into structured, typed relational tables.
-* **Gold Layer (Curated):** Transforms data into a star schema (fact and dimension tables) optimized for fast business intelligence, reporting, and analytics.
+## 1. Bronze Layer: Ingestion & Raw Sourcing
 
-## Ingestion & Dynamic Sourcing (Bronze Layer)
+The Bronze layer ingests immutable, append-only raw data from external endpoints without applying destructive transformations.
 
-Storage Format: Convert the ingest sink from plain text CSV to Apache Parquet. Showcase partition strategies (e.g., partitioning raw incoming payloads by ingestion date or region: /raw/internet_usage/year=2024/data.parquet).
+* **Source System:** World Bank Indicators API (`SP.POP.TOTL` for total population, `IT.NET.USER.ZS` for internet penetration).
+* **Storage Format:** Compressed Apache Parquet using Snappy compression.
+* **Partitioning Strategy:** Partitioned by reporting year (`year=YYYY/`) using standard Hive-style folder structures for partition pruning during downstream reads.
+* **Pre-Ingestion Contract:** Enforced via Pydantic models to catch structural drift before storage; malformed records are diverted to a quarantine log rather than crashing execution.
+* **Metadata Lineage:** Every record captures audit columns: `ingested_at` (UTC timestamp) and `source_origin`.
 
-    Metadata Tracking: Add technical ingestion metadata columns to every load: _ingested_at, _source_file_or_api, and _batch_id.
+---
 
-## Schema Design & Data Modeling (Silver & Gold Layers)
+## 2. Silver Layer: Cleaning & Normalization
 
-In production data engineering, nested Python dictionaries (population_per_continent[continent]['population']) are anti-patterns. Replace in-memory nested structures with analytical modeling.
+The Silver layer acts as an intermediate staging area that transforms raw file objects into trusted, queryable relational structures using DuckDB.
 
-## Silver Layer (Cleaning & Normalization):
+* **Schema Standardization:** Explicit type casting (`BIGINT` for raw counts, `DECIMAL(5,2)` for percentages, `INTEGER` for time keys).
+* **Data Cleansing:** Standardizes geography by enforcing ISO 3166-1 alpha-3 standards and filtering out regional/aggregate non-country entities.
+* **Deduplication:** Implements window partitioning (`QUALIFY ROW_NUMBER() OVER (PARTITION BY iso_code, reporting_year ORDER BY ingested_at DESC) = 1`) to guarantee idempotent loads.
 
-    Parse country codes to ISO-3 standard.
+---
 
-    Standardize column types (e.g., enforce BIGINT on population counts, SMALLINT on years).
+## 3. Gold Layer: Dimensional Modeling (Star Schema)
 
-    Handle edge cases: missing values, non-reporting countries, and duplicate records.
+The Gold layer reorganizes the cleansed data into a dimensional model optimized for fast OLAP operations, analytical queries, and dashboard reporting.
 
-## Gold Layer (Dimensional Star Schema via SQL/dbt):
+```
+                  ┌─────────────────┐
+                  │  dim_geography  │
+                  ├─────────────────┤
+                  │ PK  geo_id      │
+                  │     iso_code    │
+                  │     country_name│
+                  └────────┬────────┘
+                           │ 1
+                           │
+                           │ N
+┌──────────────┐  1      N ┌┴───────────────────────────┐
+│   dim_time   ├───────────┤   fct_internet_adoption     │
+├──────────────┤           ├─────────────────────────────┤
+│ PK  time_id  │           │ PK  fact_id                 │
+│     year     │           │ FK  geo_id                  │
+│     decade   │           │ FK  time_id                 │
+└──────────────┘           │     total_population        │
+                           │     internet_users_pct      │
+                           │     internet_users_count    │
+                           │     yoy_pct_point_change    │
+                           └─────────────────────────────┘
 
-    dim_geography: geo_id (PK), country_name, iso_code, continent, income_group
+```
 
-    dim_time: time_id (PK), year, decade
+### Table Specifications
 
-    fact_internet_adoption: fact_id (PK), geo_id (FK), time_id (FK), total_population, internet_users_count, penetration_rate_pct
-
-
-
-
+* **`dim_geography`**: Unique country entities identified by a surrogate key hash (`geo_id`).
+* **`dim_time`**: Granular annual records including calculated decade buckets for long-range cohort analysis.
+* **`fct_internet_adoption`**: Core analytical metrics joining geographic and temporal dimensions:
+* **Absolute Counts:** Calculated metric `(total_population * internet_users_pct / 100)`.
+* **Window Metrics:** Year-over-Year change in penetration rate using SQL `LAG()` over country-year partitions.
