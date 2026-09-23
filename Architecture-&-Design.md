@@ -39,11 +39,7 @@ graph TD
 
 ## Ingestion & Dynamic Sourcing (Bronze Layer)
 
-Reading a hardcoded static file (file_name = 'data.csv') is the biggest tell of a beginner project. Upgrade the extraction phase:
-
-    Live Data Source: Switch from a static file to ingesting live data from the World Bank API (e.g., Internet users indicator IT.NET.USER.ZS and Total Population indicator SP.POP.TOTL) or the ITU (International Telecommunication Union) open dataset.
-
-    Storage Format: Convert the ingest sink from plain text CSV to Apache Parquet. Showcase partition strategies (e.g., partitioning raw incoming payloads by ingestion date or region: /raw/internet_usage/year=2024/data.parquet).
+Storage Format: Convert the ingest sink from plain text CSV to Apache Parquet. Showcase partition strategies (e.g., partitioning raw incoming payloads by ingestion date or region: /raw/internet_usage/year=2024/data.parquet).
 
     Metadata Tracking: Add technical ingestion metadata columns to every load: _ingested_at, _source_file_or_api, and _batch_id.
 
@@ -66,3 +62,7 @@ In production data engineering, nested Python dictionaries (population_per_conti
     dim_time: time_id (PK), year, decade
 
     fact_internet_adoption: fact_id (PK), geo_id (FK), time_id (FK), total_population, internet_users_count, penetration_rate_pct
+
+
+
+
