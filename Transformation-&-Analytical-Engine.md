@@ -1,11 +1,40 @@
-## Why DuckDB?
-DuckDB acts as a high-performance, in-process analytical database that removes the heavy infrastructure costs and complexity of traditional cloud data lakes. Given that it is still retaining its original csv functionality and goal, it queries raw [Bronze] JSON, CSV, and Parquet files directly, allowing you to ingest and transform data without moving into the folder first.
+## Technical Rationale: Core Technologies
 
-## Apache Parquet and Prefect
-Implementing a medallion architecture (Bronze, Silver, Gold) using Prefect and Apache Parquet involves writing specialized tasks for each data stage and utilizing Prefect's built-in logger to track the pipeline's health. Prefect lets you build, schedule, and monitor resilient data pipelines and tasks using plain Python code.
+### Why DuckDB?
 
-Storage Format: Convert the ingest sink from plain text CSV to Apache Parquet. Showcase partition strategies (e.g., partitioning raw incoming payloads by ingestion date or region: /raw/internet_usage/year=2024/data.parquet).
+DuckDB serves as the embedded, in-process OLAP execution engine for this pipeline. It provides fast analytical query performance without the operational complexity, network latency, or cost overhead of maintaining a dedicated cloud data warehouse (e.g., Snowflake, BigQuery) or a distributed cluster (e.g., Spark).
 
-Metadata Tracking: Add technical ingestion metadata columns to every load: _ingested_at, _source_file_or_api, and _batch_id.
+* **Direct Vectorized Queries on Storage:** DuckDB executes vectorized queries directly against raw files (Parquet, CSV, JSON) via virtual tables, eliminating the need for an expensive intermediate database copy before staging.
+* **Seamless dbt Integration:** Paired with `dbt-duckdb`, it enables production-grade SQL data transformations, schema testing, and documentation directly on top of the local data lake.
+* **Resource Efficiency:** Zero external daemon processes or socket connections are required—it runs natively inside the execution environment, making it ideal for self-contained, reproducible CI/CD test runs.
+
+---
+
+### Storage Optimization: Apache Parquet
+
+Transitioning from plain-text CSV to **Apache Parquet** delivers significant performance and storage benefits for analytical workloads:
+
+* **Columnar Storage & Snappy Compression:** Analytical queries typically project a subset of columns (e.g., `year`, `internet_users_pct`). Columnar layout avoids loading unneeded fields into memory and drastically reduces on-disk storage requirements.
+* **Hive Partitioning Strategy:** Raw Bronze data is written to a partitioned folder hierarchy:
+```text
+data/bronze/internet_usage/year=YYYY/data.parquet
+
+```
 
 
+DuckDB leverages **partition pruning** to scan only the specific directories required by a query’s `WHERE` clause, bypassing irrelevant years entirely.
+* **Audit Metadata Tracking:** Every partitioned file records technical lineage columns alongside analytical metrics:
+* `ingested_at`: UTC timestamp recording when the record was validated.
+* `source_origin`: Identifies the upstream API endpoint or source dataset.
+
+
+
+---
+
+### Workflow Orchestration: Prefect
+
+To eliminate fragile manual script executions, **Prefect** orchestrates the end-to-end ELT lifecycle as a resilient, observable workflow:
+
+* **Python-Native DAGs:** Pipelines are defined declaratively using `@task` and `@flow` decorators without requiring cumbersome XML or boilerplate DSLs.
+* **State Management & Retries:** Automatic retry policies with exponential backoff handle transient network failures when communicating with external World Bank endpoints.
+* **Observability & Logging:** Native runtime logging captures task execution states, record volumes, and downstream `dbt build` terminal output for end-to-end operational visibility.
