@@ -31,7 +31,7 @@ graph TD
     style D_Desc fill:none,stroke:none,color:#666
 ```
 
-### Data Pipeline Breakdown
+## Data Pipeline Breakdown
 
 * **Bronze Layer (Raw):** Stores the raw, unmodified data as an append-only ledger using formats like Parquet inside an Object Store (e.g., MinIO).
 * **Silver Layer (Cleaned):** Validates, deduplicates, and standardizes fields into structured, typed relational tables.
@@ -51,7 +51,7 @@ Reading a hardcoded static file (file_name = 'data.csv') is the biggest tell of 
 
 In production data engineering, nested Python dictionaries (population_per_continent[continent]['population']) are anti-patterns. Replace in-memory nested structures with analytical modeling.
 
-# Silver Layer (Cleaning & Normalization):
+## Silver Layer (Cleaning & Normalization):
 
     Parse country codes to ISO-3 standard.
 
@@ -59,7 +59,7 @@ In production data engineering, nested Python dictionaries (population_per_conti
 
     Handle edge cases: missing values, non-reporting countries, and duplicate records.
 
-# Gold Layer (Dimensional Star Schema via SQL/dbt):
+## Gold Layer (Dimensional Star Schema via SQL/dbt):
 
     dim_geography: geo_id (PK), country_name, iso_code, continent, income_group
 
