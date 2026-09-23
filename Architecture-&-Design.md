@@ -1,6 +1,6 @@
-# Target Architecture (Medallion Pattern)
+# Don't Download Raw CSV, Use The Medallion Pattern!
 
-Instead of manually reading local CSVs directly into plotting memory, this program uses an **ELT pipeline** using the **Medallion Architecture (Bronze, Silver, Gold)** accessed through a public API with multi-year data.
+Instead of manually reading local CSVs directly into plotting memory, this program uses an **ELT pipeline** using the **Medallion Architecture (Bronze, Silver, Gold)** accessed through a the World Bank API with multi-year data.
 
 ```mermaid
 graph TD
